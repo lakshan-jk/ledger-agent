@@ -1,10 +1,9 @@
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { openDb } from '../db/db.js';
-import { ContextStore } from '../context/contextStore.js';
-import { CorrectionsMemory } from '../memory/corrections.js';
 import { runCodingWorkflow } from '../workflow/codingWorkflow.js';
 import type { Transaction } from '../domain/types.js';
+import { initStores } from '../utils/init.js';
 
 /**
  * A tiny HTTP surface over the agent — built on Node's built-in `http`, no
@@ -15,8 +14,7 @@ import type { Transaction } from '../domain/types.js';
  *   POST /correct {vendor, description, toAccountCode, ...}  → record a correction
  */
 const db = openDb();
-const ctx = new ContextStore(db);
-const corrections = new CorrectionsMemory(db);
+const { contextStore: ctx, correctionsMemory: corrections, vectorStore } = initStores(db);
 const port = Number(process.env.API_PORT ?? 8787);
 
 function send(res: http.ServerResponse, code: number, body: unknown): void {
@@ -73,7 +71,14 @@ const server = http.createServer(async (req, res) => {
         description: t.description,
         amountCents: t.amountCents,
       });
-      const { coding } = await runCodingWorkflow({ db, runId: randomUUID(), transaction: t });
+      const { coding } = await runCodingWorkflow({
+        db,
+        runId: randomUUID(),
+        transaction: t,
+        vectorStore,
+        contextStore: ctx,
+        correctionsMemory: corrections,
+      });
       return send(res, 200, {
         transactionId: t.id,
         account: { code: coding.accountCode, name: ctx.accountName(coding.accountCode) },

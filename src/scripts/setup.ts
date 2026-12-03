@@ -1,6 +1,6 @@
 import { openDb } from '../db/db.js';
-import { ContextStore } from '../context/contextStore.js';
 import { GL_ACCOUNTS, CODING_RULES, VENDOR_MEMORY } from '../config/seed.js';
+import { initStores } from '../utils/init.js';
 
 /** (Re)seed the database: chart of accounts, vendor memory, and coding rules
  *  (whose embeddings are computed via the local embed model). */
@@ -25,7 +25,7 @@ async function main(): Promise<void> {
   const insertAccount = db.prepare('INSERT INTO gl_accounts (code, name, category) VALUES (?, ?, ?)');
   for (const a of GL_ACCOUNTS) insertAccount.run(a.code, a.name, a.category);
 
-  const ctx = new ContextStore(db);
+  const { contextStore: ctx } = initStores(db);
   for (const v of VENDOR_MEMORY) ctx.setVendorAccount(v.vendor, v.accountCode);
 
   process.stdout.write(`Embedding ${CODING_RULES.length} coding rules`);

@@ -1,9 +1,8 @@
 import { openDb } from '../db/db.js';
-import { ContextStore } from '../context/contextStore.js';
-import { CorrectionsMemory } from '../memory/corrections.js';
 import { EVAL_SET } from '../config/seed.js';
 import { evaluate, formatReport } from '../eval/evaluate.js';
 import { title, hr } from './_util.js';
+import { initStores } from '../utils/init.js';
 
 /**
  * Problem 4 — "How do you measure whether it's actually getting better?"
@@ -14,8 +13,7 @@ import { title, hr } from './_util.js';
  */
 async function main(): Promise<void> {
   const db = openDb();
-  const ctx = new ContextStore(db);
-  const corrections = new CorrectionsMemory(db);
+  const { contextStore: ctx, correctionsMemory: corrections } = initStores(db);
 
   // Clear any corrections from previous demos for a clean baseline.
   db.prepare('DELETE FROM corrections').run();

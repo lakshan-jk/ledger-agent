@@ -3,7 +3,9 @@
   "version": "1.0.0",
   "description": "A local-LLM agent that owns the GL transaction-coding workflow — editable business context, durable recovery, learning from corrections, and measurable improvement.",
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "setup": "tsx src/scripts/setup.ts",
     "code": "tsx src/cli/code.ts",
@@ -20,7 +22,9 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
-  "dependencies": {},
+  "dependencies": {
+    "@pinecone-database/pinecone": "^3.0.0"
+  },
   "devDependencies": {
     "@types/node": "^22.9.0",
     "tsx": "^4.19.2",

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DB } from '../db/db.js';
 import type { Correction, Transaction } from '../domain/types.js';
-import { embed, cosineSimilarity } from '../llm/ollama.js';
+import type { VectorStore } from '../vector-db/vectorStore.js';
 import { transactionText } from '../context/contextStore.js';
 import { writeAudit } from '../audit/audit.js';
 
@@ -29,9 +29,14 @@ interface CorrectionRow {
  * right answer. On future transactions we retrieve the most similar corrections
  * so the agent applies what it was taught — even to vendors it hasn't seen in
  * exactly the same form.
+ *
+ * Uses VectorStore abstraction — can be backed by Pinecone (cloud) or local Ollama.
  */
 export class CorrectionsMemory {
-  constructor(private db: DB) {}
+  constructor(
+    private db: DB,
+    private vectorStore: VectorStore,
+  ) {}
 
   async add(input: {
     transaction: Transaction;
@@ -40,7 +45,6 @@ export class CorrectionsMemory {
     reason: string;
   }): Promise<Correction> {
     const { transaction, fromAccountCode, toAccountCode, reason } = input;
-    const vector = await embed(transactionText(transaction));
     const correction: Correction = {
       id: randomUUID(),
       transactionId: transaction.id,
@@ -51,13 +55,29 @@ export class CorrectionsMemory {
       reason,
       createdAt: new Date().toISOString(),
     };
+
+    // Store in SQLite for durability + audit trail
     this.db
       .prepare(
         `INSERT INTO corrections
            (id, transaction_id, vendor, description, from_account, to_account, reason, embedding, created_at)
          VALUES (@id, @transactionId, @vendor, @description, @fromAccountCode, @toAccountCode, @reason, @embedding, @createdAt)`,
       )
-      .run({ ...correction, embedding: JSON.stringify(vector) });
+      .run({ ...correction, embedding: JSON.stringify([]) }); // empty array placeholder for SQLite
+
+    // Store embedding in vector store (handles Pinecone or local)
+    await this.vectorStore.upsert({
+      id: correction.id,
+      text: transactionText(transaction),
+      metadata: {
+        vendor: correction.vendor,
+        description: correction.description,
+        from_account: fromAccountCode,
+        to_account: toAccountCode,
+        reason: reason,
+      },
+    });
+
     writeAudit(this.db, 'correction', {
       vendor: correction.vendor,
       fromAccountCode: correction.fromAccountCode,
@@ -69,26 +89,39 @@ export class CorrectionsMemory {
 
   /** Most similar past corrections to a transaction, highest score first. */
   async retrieveSimilar(t: Transaction, k = 3): Promise<ScoredCorrection[]> {
-    const rows = this.db.prepare('SELECT * FROM corrections').all() as unknown as CorrectionRow[];
-    if (rows.length === 0) return [];
+    // Search vector store (Pinecone or local) with the transaction text
+    // Request extra results to account for filtering out non-corrections
+    const results = await this.vectorStore.search<Record<string, string>>(transactionText(t), k * 3);
 
-    const query = await embed(transactionText(t));
-    return rows
-      .map((r) => ({
-        correction: {
-          id: r.id,
-          transactionId: r.transaction_id,
-          vendor: r.vendor,
-          description: r.description,
-          fromAccountCode: r.from_account,
-          toAccountCode: r.to_account,
-          reason: r.reason,
-          createdAt: r.created_at,
-        } as Correction,
-        score: cosineSimilarity(query, JSON.parse(r.embedding) as number[]),
-      }))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, k);
+    if (results.length === 0) return [];
+
+    // Enrich results with full Correction objects from SQLite, filtering out missing ones
+    // (they might be rules or other types of vectors from a shared store)
+    const corrections: ScoredCorrection[] = [];
+    for (const result of results) {
+      const row = this.db
+        .prepare('SELECT * FROM corrections WHERE id = ?')
+        .get(result.id) as unknown as CorrectionRow | undefined;
+
+      if (row) {
+        corrections.push({
+          correction: {
+            id: row.id,
+            transactionId: row.transaction_id,
+            vendor: row.vendor,
+            description: row.description,
+            fromAccountCode: row.from_account,
+            toAccountCode: row.to_account,
+            reason: row.reason,
+            createdAt: row.created_at,
+          } as Correction,
+          score: result.score,
+        });
+      }
+
+      if (corrections.length >= k) break;
+    }
+    return corrections;
   }
 
   count(): number {

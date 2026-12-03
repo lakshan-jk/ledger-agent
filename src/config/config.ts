@@ -1,4 +1,4 @@
-/** Central configuration. Everything runs locally against Ollama — no API keys. */
+/** Central configuration. Can run locally (Ollama only) or hybrid (Ollama chat + Pinecone vectors). */
 export const config = {
   ollama: {
     baseUrl: process.env.OLLAMA_URL ?? 'http://localhost:11434',
@@ -6,6 +6,14 @@ export const config = {
     embedModel: process.env.EMBED_MODEL ?? 'nomic-embed-text',
   },
   dbPath: process.env.DB_PATH ?? 'ledger.db',
+  /** If set, use Pinecone for vector storage instead of SQLite + local embeddings. */
+  pinecone: process.env.PINECONE_API_KEY
+    ? {
+        apiKey: process.env.PINECONE_API_KEY,
+        indexName: process.env.PINECONE_INDEX ?? 'ledger-agent',
+        environment: process.env.PINECONE_ENVIRONMENT ?? 'us-east-1',
+      }
+    : undefined,
   /** Below this classifier confidence, a coding is flagged for human review. */
   reviewConfidenceThreshold: 0.55,
   /** If the best-matching coding rule scores below this (and there's no prior

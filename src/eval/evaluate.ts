@@ -1,8 +1,10 @@
 import type { DB } from '../db/db.js';
 import type { EvalCase } from '../domain/types.js';
+import type { VectorStore } from '../vector-db/vectorStore.js';
 import { ContextStore } from '../context/contextStore.js';
 import { CorrectionsMemory } from '../memory/corrections.js';
 import { classifyTransaction } from '../agent/classify.js';
+import { createVectorStore } from '../vector-db/index.js';
 
 export interface EvalRow {
   id: string;
@@ -24,9 +26,14 @@ export interface EvalReport {
 /** Run the agent over a labeled eval set and score accuracy. Uses the current
  *  business context + corrections memory, so re-running after changes/corrections
  *  shows the effect. */
-export async function evaluate(db: DB, cases: EvalCase[]): Promise<EvalReport> {
-  const ctx = new ContextStore(db);
-  const corrections = new CorrectionsMemory(db);
+export async function evaluate(
+  db: DB,
+  cases: EvalCase[],
+  opts?: { vectorStore?: VectorStore; contextStore?: ContextStore; correctionsMemory?: CorrectionsMemory },
+): Promise<EvalReport> {
+  const vs = opts?.vectorStore || createVectorStore(db);
+  const ctx = opts?.contextStore || new ContextStore(db, vs);
+  const corrections = opts?.correctionsMemory || new CorrectionsMemory(db, vs);
   const rows: EvalRow[] = [];
 
   for (const c of cases) {

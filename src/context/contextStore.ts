@@ -1,6 +1,6 @@
 import type { DB } from '../db/db.js';
 import type { GLAccount, CodingRule, Transaction } from '../domain/types.js';
-import { embed, cosineSimilarity } from '../llm/ollama.js';
+import type { VectorStore } from '../vector-db/vectorStore.js';
 
 /** Text we embed/represent a transaction by, for similarity. */
 export function transactionText(t: Pick<Transaction, 'vendor' | 'description'>): string {
@@ -12,9 +12,14 @@ export function transactionText(t: Pick<Transaction, 'vendor' | 'description'>):
  * known vendor mappings. Rules carry an embedding so we can retrieve only the
  * few relevant ones for a given transaction — and because rules are stored (not
  * hard-coded), changing one immediately changes the agent's behaviour.
+ *
+ * Uses VectorStore abstraction — can be backed by Pinecone (cloud) or local Ollama.
  */
 export class ContextStore {
-  constructor(private db: DB) {}
+  constructor(
+    private db: DB,
+    private vectorStore: VectorStore,
+  ) {}
 
   getAccounts(): GLAccount[] {
     return this.db
@@ -36,7 +41,6 @@ export class ContextStore {
   /** Insert or update a coding rule and (re)compute its embedding. This is how
    *  "the business context changes" — one call and the next run sees it. */
   async upsertRule(id: string, text: string, accountCode: string): Promise<void> {
-    const vector = await embed(text);
     this.db
       .prepare(
         `INSERT INTO coding_rules (id, text, account_code, embedding, updated_at)
@@ -48,9 +52,18 @@ export class ContextStore {
         id,
         text,
         accountCode,
-        embedding: JSON.stringify(vector),
+        embedding: JSON.stringify([]), // empty array placeholder for SQLite
         updatedAt: new Date().toISOString(),
       });
+
+    // Store embedding in vector store (handles Pinecone or local)
+    await this.vectorStore.upsert({
+      id,
+      text,
+      metadata: {
+        account_code: accountCode,
+      },
+    });
   }
 
   listRules(): CodingRule[] {
@@ -69,29 +82,35 @@ export class ContextStore {
    *  its similarity score (highest first). The score lets callers judge how well
    *  the business context actually supports a decision. */
   async relevantRulesScored(t: Transaction, k = 4): Promise<{ rule: CodingRule; score: number }[]> {
-    const rows = this.db
-      .prepare('SELECT id, text, account_code, embedding, updated_at FROM coding_rules')
-      .all() as {
-      id: string;
-      text: string;
-      account_code: string;
-      embedding: string | null;
-      updated_at: string;
-    }[];
+    // Search vector store (Pinecone or local) with the transaction text
+    // Request extra results to account for filtering out non-rules
+    const results = await this.vectorStore.search<Record<string, string>>(transactionText(t), k * 3);
 
-    const query = await embed(transactionText(t));
-    return rows
-      .map((r) => ({
-        rule: {
-          id: r.id,
-          text: r.text,
-          accountCode: r.account_code,
-          updatedAt: r.updated_at,
-        } as CodingRule,
-        score: r.embedding ? cosineSimilarity(query, JSON.parse(r.embedding) as number[]) : 0,
-      }))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, k);
+    if (results.length === 0) return [];
+
+    // Enrich results with full CodingRule objects from SQLite, filtering out missing ones
+    // (they might be corrections or other types of vectors from a shared store)
+    const rules: { rule: CodingRule; score: number }[] = [];
+    for (const result of results) {
+      const row = this.db
+        .prepare('SELECT id, text, account_code, updated_at FROM coding_rules WHERE id = ?')
+        .get(result.id) as { id: string; text: string; account_code: string; updated_at: string } | undefined;
+
+      if (row) {
+        rules.push({
+          rule: {
+            id: row.id,
+            text: row.text,
+            accountCode: row.account_code,
+            updatedAt: row.updated_at,
+          } as CodingRule,
+          score: result.score,
+        });
+      }
+
+      if (rules.length >= k) break;
+    }
+    return rules;
   }
 
   /** Retrieve the top-k coding rules most relevant to a transaction. */

@@ -1,8 +1,8 @@
 import { openDb } from '../db/db.js';
-import { ContextStore } from '../context/contextStore.js';
 import { DEMO_TRANSACTIONS } from '../config/seed.js';
 import { runCodingWorkflow, WorkflowError } from '../workflow/codingWorkflow.js';
 import { insertTransaction, getCoding, codingLine, title, hr } from './_util.js';
+import { initStores } from '../utils/init.js';
 
 /**
  * Problem 2 — "How do you recover when one step fails halfway through a workflow?"
@@ -15,7 +15,7 @@ import { insertTransaction, getCoding, codingLine, title, hr } from './_util.js'
  */
 async function main(): Promise<void> {
   const db = openDb();
-  const ctx = new ContextStore(db);
+  const { contextStore: ctx } = initStores(db);
   const t = DEMO_TRANSACTIONS.aws;
   const runId = 'run-recovery-demo';
 

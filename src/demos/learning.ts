@@ -1,9 +1,8 @@
 import { openDb } from '../db/db.js';
-import { ContextStore } from '../context/contextStore.js';
-import { CorrectionsMemory } from '../memory/corrections.js';
 import { classifyTransaction } from '../agent/classify.js';
 import { DEMO_TRANSACTIONS } from '../config/seed.js';
 import { codingLine, label, title, hr } from './_util.js';
+import { initStores } from '../utils/init.js';
 
 /**
  * Problem 3 — "How do you turn a person's correction into something the agent
@@ -15,8 +14,7 @@ import { codingLine, label, title, hr } from './_util.js';
  */
 async function main(): Promise<void> {
   const db = openDb();
-  const ctx = new ContextStore(db);
-  const corrections = new CorrectionsMemory(db);
+  const { contextStore: ctx, correctionsMemory: corrections } = initStores(db);
   db.prepare('DELETE FROM corrections').run();
 
   const first = DEMO_TRANSACTIONS.vercelA; // "Vercel Pro — frontend hosting"

@@ -1,16 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { openDb } from '../db/db.js';
-import { ContextStore } from '../context/contextStore.js';
 import { runCodingWorkflow } from '../workflow/codingWorkflow.js';
 import { title, hr, codingLine, insertTransaction } from './_util.js';
 import type { Transaction } from '../domain/types.js';
+import { initStores } from '../utils/init.js';
 
 /** Problem 6 — knowing when NOT to trust itself. The agent flags low-confidence,
  *  invalid, or weakly-supported codings for a human instead of guessing, and
  *  those land in a review queue. */
 async function main(): Promise<void> {
   const db = openDb();
-  const ctx = new ContextStore(db);
+  const { contextStore: ctx } = initStores(db);
 
   if (ctx.getAccounts().length === 0) {
     console.error('No chart of accounts — run `npm run setup` first.');

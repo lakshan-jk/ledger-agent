@@ -1,9 +1,8 @@
 import { openDb } from '../db/db.js';
-import { ContextStore } from '../context/contextStore.js';
-import { CorrectionsMemory } from '../memory/corrections.js';
 import { classifyTransaction } from '../agent/classify.js';
 import { DEMO_TRANSACTIONS, CODING_RULES } from '../config/seed.js';
 import { codingLine, title, hr } from './_util.js';
+import { initStores } from '../utils/init.js';
 
 /**
  * Problem 1 — "How do you give an agent useful business context as that context
@@ -15,8 +14,7 @@ import { codingLine, title, hr } from './_util.js';
  */
 async function main(): Promise<void> {
   const db = openDb();
-  const ctx = new ContextStore(db);
-  const corrections = new CorrectionsMemory(db);
+  const { contextStore: ctx, correctionsMemory: corrections } = initStores(db);
   db.prepare('DELETE FROM corrections').run(); // isolate the context effect
 
   const t = DEMO_TRANSACTIONS.vercelA;

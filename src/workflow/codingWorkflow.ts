@@ -1,9 +1,11 @@
 import type { DB } from '../db/db.js';
 import type { Coding, Transaction } from '../domain/types.js';
+import type { VectorStore } from '../vector-db/vectorStore.js';
 import { ContextStore } from '../context/contextStore.js';
 import { CorrectionsMemory } from '../memory/corrections.js';
 import { classifyTransaction } from '../agent/classify.js';
 import { WorkflowEngine, type StepLog } from './engine.js';
+import { createVectorStore } from '../vector-db/index.js';
 
 export class WorkflowError extends Error {
   constructor(message: string, public readonly runId: string, public readonly completedSteps: string[]) {
@@ -31,11 +33,15 @@ export async function runCodingWorkflow(opts: {
   runId: string;
   transaction: Transaction;
   failSteps?: Set<string>;
+  vectorStore?: VectorStore;
+  contextStore?: ContextStore;
+  correctionsMemory?: CorrectionsMemory;
 }): Promise<WorkflowResult> {
   const { db, runId, transaction, failSteps = new Set() } = opts;
   const engine = new WorkflowEngine(db);
-  const ctx = new ContextStore(db);
-  const corrections = new CorrectionsMemory(db);
+  const vs = opts.vectorStore || createVectorStore(db);
+  const ctx = opts.contextStore || new ContextStore(db, vs);
+  const corrections = opts.correctionsMemory || new CorrectionsMemory(db, vs);
   const steps: StepLog[] = [];
 
   const mode = engine.startRun(runId, transaction.id);

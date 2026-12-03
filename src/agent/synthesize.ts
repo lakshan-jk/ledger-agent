@@ -1,6 +1,8 @@
 import type { DB } from '../db/db.js';
+import type { VectorStore } from '../vector-db/vectorStore.js';
 import { ContextStore } from '../context/contextStore.js';
 import { writeAudit } from '../audit/audit.js';
+import { createVectorStore } from '../vector-db/index.js';
 
 export interface SynthesizedMapping {
   vendor: string;
@@ -17,9 +19,13 @@ export interface SynthesizedMapping {
  *
  * Deterministic (no model calls): it reads the corrections already recorded.
  */
-export function synthesizeRules(db: DB, opts: { minCount?: number } = {}): SynthesizedMapping[] {
+export function synthesizeRules(
+  db: DB,
+  opts: { minCount?: number; vectorStore?: VectorStore } = {},
+): SynthesizedMapping[] {
   const minCount = opts.minCount ?? 2;
-  const ctx = new ContextStore(db);
+  const vs = opts.vectorStore || createVectorStore(db);
+  const ctx = new ContextStore(db, vs);
 
   const rows = db
     .prepare(

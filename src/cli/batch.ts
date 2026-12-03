@@ -1,11 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { openDb } from '../db/db.js';
-import { ContextStore } from '../context/contextStore.js';
-import { CorrectionsMemory } from '../memory/corrections.js';
 import { classifyTransaction } from '../agent/classify.js';
 import { parseCsv, toCsvRow } from '../lib/csv.js';
 import type { Transaction } from '../domain/types.js';
+import { initStores } from '../utils/init.js';
 
 /**
  * Code a CSV of transactions in one pass:
@@ -22,12 +21,11 @@ async function main(): Promise<void> {
   }
 
   const db = openDb();
-  const ctx = new ContextStore(db);
+  const { contextStore: ctx, correctionsMemory: corrections } = initStores(db);
   if (ctx.getAccounts().length === 0) {
     console.error('No chart of accounts found — run `npm run setup` first.');
     process.exit(1);
   }
-  const corrections = new CorrectionsMemory(db);
 
   const rows = parseCsv(readFileSync(path, 'utf8'));
   if (rows.length === 0) {
