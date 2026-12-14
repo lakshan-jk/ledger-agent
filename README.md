@@ -152,9 +152,35 @@ npm run serve        # http://localhost:8787
 | Method & path | Body | Returns |
 | --- | --- | --- |
 | `GET /health` | — | liveness + account count |
-| `POST /code` | `{ vendor, description, amount? }` | coded account + confidence + rationale |
+| `POST /code` | `{ vendor, description, amount? }` | coded account + confidence + rationale (JSON) |
+| `POST /code/stream` | `{ vendor, description, amount? }` | SSE stream — one event per step + final result |
 | `GET /review` | — | codings flagged `needsReview` (the human queue) |
 | `POST /correct` | `{ vendor, description, toAccountCode, reason? }` | records a correction the agent learns from |
+
+**Streaming example — watch each step arrive in real time:**
+```bash
+curl -X POST http://localhost:8787/code/stream \
+  -H "Content-Type: application/json" \
+  -d '{"vendor":"Vercel","description":"Hosting invoice","amount":49}' \
+  --no-buffer
+```
+```
+event: step
+data: {"step":"normalize","status":"executed","index":1,"total":4}
+
+event: step
+data: {"step":"classify","status":"executed","index":2,"total":4}
+
+event: step
+data: {"step":"validate","status":"executed","index":3,"total":4}
+
+event: step
+data: {"step":"post","status":"executed","index":4,"total":4}
+
+event: result
+data: {"transactionId":"…","account":{"code":"6100","name":"Software Subscriptions — G&A"},"confidence":0.9,"source":"llm","needsReview":false,"rationale":"…"}
+```
+Cached steps (resumed runs) show `"status":"cached"` — the LLM was not called again.
 
 **Inspect the learning trail:**
 ```bash
@@ -214,4 +240,4 @@ This is a focused prototype, not a product. With more time I'd:
 - Add **pgvector** as a third `VectorStore` backend — keeping retrieval co-located with the
   transactional DB for simpler ops.
 - Grow the eval into a **held-out regression suite** per account, tracking drift over time.
-- Add **streaming** to the HTTP API so long-running classifications push progress events.
+- Add **pgvector** as a third `VectorStore` backend — keeping retrieval co-located with the transactional DB for simpler ops.
