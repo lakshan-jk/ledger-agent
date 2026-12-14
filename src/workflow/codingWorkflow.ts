@@ -28,6 +28,13 @@ export interface WorkflowResult {
  * checkpoints already written survive, so a later re-run resumes without
  * re-doing the completed (expensive) steps.
  */
+export interface StepEvent {
+  step: string;
+  status: 'executed' | 'cached';
+  index: number;
+  total: number;
+}
+
 export async function runCodingWorkflow(opts: {
   db: DB;
   runId: string;
@@ -36,13 +43,16 @@ export async function runCodingWorkflow(opts: {
   vectorStore?: VectorStore;
   contextStore?: ContextStore;
   correctionsMemory?: CorrectionsMemory;
+  onStep?: (event: StepEvent) => void;
 }): Promise<WorkflowResult> {
-  const { db, runId, transaction, failSteps = new Set() } = opts;
+  const { db, runId, transaction, failSteps = new Set(), onStep } = opts;
   const engine = new WorkflowEngine(db);
   const vs = opts.vectorStore || createVectorStore(db);
   const ctx = opts.contextStore || new ContextStore(db, vs);
   const corrections = opts.correctionsMemory || new CorrectionsMemory(db, vs);
   const steps: StepLog[] = [];
+  const TOTAL_STEPS = 4;
+  let stepIndex = 0;
 
   const mode = engine.startRun(runId, transaction.id);
 
@@ -53,6 +63,7 @@ export async function runCodingWorkflow(opts: {
     }
     const { value, status } = await engine.step(runId, name, fn);
     steps.push({ step: name, status });
+    onStep?.({ step: name, status, index: ++stepIndex, total: TOTAL_STEPS });
     return value;
   };
 

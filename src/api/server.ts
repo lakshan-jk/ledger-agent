@@ -89,6 +89,58 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    if (method === 'POST' && url.pathname === '/code/stream') {
+      const b = await readJson(req);
+      if (!b.vendor || !b.description) return send(res, 400, { error: 'vendor and description are required' });
+      const t: Transaction = {
+        id: (b.id as string) ?? randomUUID(),
+        date: today(),
+        vendor: String(b.vendor),
+        description: String(b.description),
+        amountCents: Math.round(Number(b.amount ?? 0) * 100),
+      };
+      db.prepare(
+        `INSERT INTO transactions (id, date, vendor, description, amount_cents, memo)
+         VALUES (@id, @date, @vendor, @description, @amountCents, NULL)
+         ON CONFLICT(id) DO UPDATE SET vendor=@vendor, description=@description, amount_cents=@amountCents`,
+      ).run({ id: t.id, date: t.date, vendor: t.vendor, description: t.description, amountCents: t.amountCents });
+
+      res.writeHead(200, {
+        'content-type': 'text/event-stream',
+        'cache-control': 'no-cache',
+        'connection': 'keep-alive',
+      });
+
+      const emit = (event: string, data: unknown) => {
+        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      };
+
+      try {
+        const { coding } = await runCodingWorkflow({
+          db,
+          runId: randomUUID(),
+          transaction: t,
+          vectorStore,
+          contextStore: ctx,
+          correctionsMemory: corrections,
+          onStep: (e) => emit('step', e),
+        });
+        emit('result', {
+          transactionId: t.id,
+          account: { code: coding.accountCode, name: ctx.accountName(coding.accountCode) },
+          confidence: Number(coding.confidence.toFixed(2)),
+          source: coding.source,
+          needsReview: coding.needsReview,
+          rationale: coding.rationale,
+        });
+      } catch (err) {
+        emit('error', { error: err instanceof Error ? err.message : String(err) });
+      } finally {
+        res.end();
+      }
+      return;
+    }
+
     if (method === 'GET' && url.pathname === '/review') {
       const items = db
         .prepare(
@@ -134,6 +186,6 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(port, () => {
   console.log(
-    `ledger-agent API on http://localhost:${port}  —  GET /health · POST /code · GET /review · POST /correct`,
+    `ledger-agent API on http://localhost:${port}  —  GET /health · POST /code · POST /code/stream (SSE) · GET /review · POST /correct`,
   );
 });
