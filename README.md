@@ -3,15 +3,16 @@
 [![CI](https://github.com/lakshan-jk/ledger-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/lakshan-jk/ledger-agent/actions/workflows/ci.yml)
 &nbsp;![Node](https://img.shields.io/badge/node-%E2%89%A522-5FA04E?logo=node.js&logoColor=white)
 &nbsp;![License](https://img.shields.io/badge/license-MIT-blue)
+&nbsp;![Vector](https://img.shields.io/badge/vector--db-local%20%7C%20Pinecone-blueviolet)
 
 An AI agent that **owns a real finance workflow** — coding expense transactions to the right
 GL account — built to demonstrate the four hard problems of agents that run business workflows:
 giving them **context that keeps changing**, **recovering** when a step fails mid-workflow,
 **learning from a human's correction**, and **measuring** whether it's actually getting better.
 
-It runs **100% locally** on a small open model (Ollama · `llama3.2` + `nomic-embed-text`) —
-**no API keys, no cloud, no data leaving the machine.** Each capability has a runnable demo that
-*shows the behaviour happening.*
+Runs **locally by default** on a small open model (Ollama · `llama3.2` + `nomic-embed-text`) —
+no data leaving the machine. Optionally connects to **Pinecone** for cloud-scale ANN vector search
+behind the same interface. Each capability has a runnable demo that *shows the behaviour happening.*
 
 <p align="center">
   <img src="docs/demo-eval.svg" alt="demo:eval — accuracy climbs from 93.8% to 100% after one human correction is fed back" width="760">
@@ -25,6 +26,10 @@ Transaction ─▶ normalize ─▶ classify (LLM) ─▶ validate ─▶ post �
              editable business context   corrections memory
           └──── every step checkpointed (resume, never re-run) ────┘
                      eval harness scores accuracy over time
+
+Vector store (pluggable):
+  local  → Ollama embeddings + SQLite cosine similarity  (default, no keys)
+  cloud  → Ollama embeddings + Pinecone ANN              (set PINECONE_API_KEY)
 ```
 
 ---
@@ -39,12 +44,13 @@ Transaction ─▶ normalize ─▶ classify (LLM) ─▶ validate ─▶ post �
 | **4. Measure improvement** | A labeled eval set scores accuracy. Feed the mistakes back as corrections and re-run → the number moves. The measure → correct → measure loop. | `npm run demo:eval` |
 | **5. Context self-improves** | When the same vendor is corrected the same way repeatedly, the agent promotes it into a durable rule (coded deterministically from then on, no LLM) — and logs the change to an audit trail. | `npm run demo:synthesize` |
 | **6. Know when not to guess** | Codings are flagged for human review on three signals independent of the model's (often overstated) self-confidence: an invalid account, weak context support, or the model disagreeing with the closest rule. Flagged items land in a review queue. | `npm run demo:review` |
+| **7. Scale retrieval without changing code** | The vector store is a pluggable interface — local (SQLite + cosine similarity, O(n)) by default, Pinecone ANN (O(log n)) for production scale. Switch by setting `PINECONE_API_KEY`. No application code changes. | [VECTOR_DB.md](./VECTOR_DB.md) |
 
 ---
 
 ## Quick start
 
-Runs fully locally in ~5 minutes. No API keys, no accounts.
+Runs fully locally in ~5 minutes. Optionally connect Pinecone for cloud-scale vector search.
 
 **1. Prerequisites**
 - **Node.js ≥ 22** (uses the built-in `node:sqlite` — verify with `node -v`).
@@ -72,10 +78,18 @@ npm run demo:recovery   # problem 2 — recover mid-workflow
 npm run demo:learning   # problem 3 — learn from a correction
 npm run demo:eval       # problem 4 — measure improvement
 
-npm run demo:all        # setup + all five in sequence
+npm run demo:all        # setup + all demos in sequence
 npm test                # deterministic unit tests — classifier logic, durable engine, similarity, synthesis, CSV
 npm run typecheck       # strict TypeScript, no emit
 ```
+
+**Optional — Pinecone (cloud-scale ANN vector search):**
+```bash
+export PINECONE_API_KEY="your-api-key"   # auto-switches from local → Pinecone
+export PINECONE_INDEX="ledger-agent"     # optional (default: ledger-agent)
+npm run setup                            # re-seeds rules into Pinecone
+```
+See [VECTOR_DB.md](./VECTOR_DB.md) for full setup and migration guide.
 
 > Tests mock the LLM client, so `npm test` and CI run **without Ollama or a model** — they
 > cover the deterministic decision logic (correction/vendor/validation branches) and the
@@ -160,6 +174,10 @@ A small, layered codebase with the agent logic separated from I/O:
 src/
   llm/        ollama.ts        local chat (JSON mode) + embeddings + cosine similarity
   db/         db.ts            node:sqlite schema (context, checkpoints, corrections, codings, audit)
+  vector-db/  vectorStore.ts   VectorStore interface (pluggable)
+              local.ts         SQLite-backed cosine similarity (default, O(n))
+              pinecone.ts      Pinecone ANN backend (O(log n), set PINECONE_API_KEY)
+              index.ts         createVectorStore() — auto-selects backend
   context/    contextStore.ts  editable chart of accounts + coding rules (embedded) + vendor memory
   memory/     corrections.ts   embedded correction memory with similarity retrieval
   agent/      classify.ts      decision logic: correction → vendor → LLM(with retrieved context)
@@ -175,8 +193,10 @@ src/
 ```
 
 **Design choices**
-- **Local-first.** Everything runs on a small open model via Ollama — a realistic constraint
-  for enterprises that can't send financial data to a third-party API.
+- **Local-first, cloud-ready.** Runs fully on Ollama locally — no data leaves the machine by default.
+  Set `PINECONE_API_KEY` to switch retrieval to Pinecone ANN without changing any application code.
+- **Pluggable vector store.** `VectorStore` is an interface — swap local ↔ Pinecone ↔ any backend
+  (Qdrant, Weaviate, pgvector) by implementing 5 methods. See [VECTOR_DB.md](./VECTOR_DB.md).
 - **Correctness is observable.** Durable execution isn't a library call here — it's a tiny,
   readable engine you can watch replay a checkpoint instead of re-calling the LLM.
 - **Memory is retrieval, not fine-tuning.** Corrections take effect immediately and are
@@ -189,12 +209,9 @@ src/
 ## Limitations & what I'd build next
 
 This is a focused prototype, not a product. With more time I'd:
-- Swap the retrieval for a **vector index**. Today similarity search loads all corrections/rules
-  and scores them in-process (O(n) per decision) — fine at demo scale, but at tens of thousands of
-  corrections I'd move to an ANN index (sqlite-vss, pgvector, or similar) behind the same interface.
 - Replace the single-decision classifier with a **planner** that handles multi-document workflows
   (e.g. match invoice → PO → receipt) with the same durable engine.
-- Add **confidence-gated human handoff** (low-confidence or high-dollar items route to review).
-- Promote repeated corrections into **synthesised rules** (so the context self-improves), with
-  guardrails and an audit trail.
+- Add **pgvector** as a third `VectorStore` backend — keeping retrieval co-located with the
+  transactional DB for simpler ops.
 - Grow the eval into a **held-out regression suite** per account, tracking drift over time.
+- Add **streaming** to the HTTP API so long-running classifications push progress events.
